@@ -2241,9 +2241,20 @@
     const skyPhases = [
       { t: 0.00, top: '#2868ba', mid: '#7fb9ee', hor: '#eaf5ff', fog: '#d6eafc', fogD: 0.016, sun: '#fff9e6', sunI: 1.0, moonI: 0.0, cloud: 0.44, cloudC: '#ffffff', hemiTop: '#b8dcff', hemiBot: '#254528', hemiI: 1.18, dirI: 2.35, sss: 0.45, rim: 0.24, rimMix: 0.0, star: 0.0 },
       { t: 0.34, top: '#2c4c90', mid: '#d68856', hor: '#ffd296', fog: '#f2c48c', fogD: 0.017, sun: '#ffba58', sunI: 1.15, moonI: 0.0, cloud: 0.38, cloudC: '#ffe0b4', hemiTop: '#ffd6a0', hemiBot: '#3a2a1e', hemiI: 1.05, dirI: 2.55, sss: 0.92, rim: 0.42, rimMix: 0.15, star: 0.05 },
-      { t: 0.62, top: '#1a153a', mid: '#6e284e', hor: '#e66c62', fog: '#5a2442', fogD: 0.019, sun: '#ff6454', sunI: 0.65, moonI: 0.22, cloud: 0.22, cloudC: '#e88284', hemiTop: '#a45878', hemiBot: '#1c1222', hemiI: 0.72, dirI: 1.25, sss: 0.68, rim: 0.50, rimMix: 0.55, star: 0.48 },
-      { t: 1.00, top: '#040614', mid: '#0b1230', hor: '#17224a', fog: '#0b1026', fogD: 0.018, sun: '#445588', sunI: 0.0, moonI: 1.0, cloud: 0.0, cloudC: '#222844', hemiTop: '#4e68a4', hemiBot: '#0c1220', hemiI: 0.58, dirI: 0.95, sss: 0.22, rim: 0.68, rimMix: 1.0, star: 1.0 }
+      { t: 0.62, top: '#1a153a', mid: '#6e284e', hor: '#e66c62', fog: '#5a2442', fogD: 0.019, sun: '#ff6454', sunI: 0.65, moonI: 0.22, cloud: 0.22, cloudC: '#e88284', hemiTop: '#a45878', hemiBot: '#1c1222', hemiI: 0.95, dirI: 1.6, sss: 0.68, rim: 0.34, rimMix: 0.55, star: 0.48 },
+      { t: 1.00, top: '#040614', mid: '#0b1230', hor: '#17224a', fog: '#0b1026', fogD: 0.018, sun: '#445588', sunI: 0.0, moonI: 1.0, cloud: 0.0, cloudC: '#222844', hemiTop: '#8296cc', hemiBot: '#0c1220', hemiI: 0.95, dirI: 1.35, sss: 0.4, rim: 0.3, rimMix: 1.0, star: 1.0 }
     ];
+
+    const RAIN = 1400;
+    const rainPos = new Float32Array(RAIN * 6);
+    const rainSeed = Array.from({ length: RAIN }, () => [(Math.random() - 0.5) * 24, Math.random() * 9, (Math.random() - 0.5) * 24]);
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
+    const rainMat = new THREE.LineBasicMaterial({ color: '#b8c8ee', transparent: true, opacity: 0, depthWrite: false });
+    const rainLines = new THREE.LineSegments(rainGeo, rainMat);
+    rainLines.frustumCulled = false;
+    meadowWorld.add(rainLines);
+    const moonWhite = new THREE.Color('#c4d4ff'), moonMaroon = new THREE.Color('#b488b8');
 
     const cA = new THREE.Color(), cB = new THREE.Color();
     function updateAtmosphere(journey) {
@@ -2277,19 +2288,36 @@
       const moonElev = THREE.MathUtils.lerp(-0.32, 0.42, THREE.MathUtils.clamp((journey - 0.45) / 0.55, 0, 1));
       skyUniforms.uMoonDir.value.set(-0.18, moonElev, -0.88).normalize();
 
-      if (journey < 0.72) {
-        sunLight.position.copy(skyUniforms.uSunDir.value).multiplyScalar(60);
-      } else {
-        sunLight.position.copy(skyUniforms.uMoonDir.value).multiplyScalar(60);
-        sunLight.color.set('#c4d8ff');
-      }
-
-      foliageUniforms.uSunDir.value.copy(journey < 0.72 ? skyUniforms.uSunDir.value : skyUniforms.uMoonDir.value);
+      const m = THREE.MathUtils.smoothstep(journey, 0.52, 0.9);
+      const lightDir = skyUniforms.uSunDir.value.clone().lerp(skyUniforms.uMoonDir.value, m);
+      lightDir.y = Math.max(lightDir.y, 0.25);
+      lightDir.normalize();
+      sunLight.position.copy(lightDir).multiplyScalar(60);
+      sunLight.color.lerp(cB.set('#c4d8ff'), m);
+      foliageUniforms.uSunDir.value.copy(lightDir);
       foliageUniforms.uSunColor.value.copy(sunLight.color);
       foliageUniforms.uSSSStrength.value = THREE.MathUtils.lerp(a.sss, b.sss, f);
       foliageUniforms.uRimStrength.value = THREE.MathUtils.lerp(a.rim, b.rim, f);
       foliageUniforms.uRimMix.value = THREE.MathUtils.lerp(a.rimMix, b.rimMix, f);
       starUniforms.uAlpha.value = THREE.MathUtils.lerp(a.star, b.star, f);
+
+      const rain = THREE.MathUtils.smoothstep(journey, 0.5, 0.64) * (1 - THREE.MathUtils.smoothstep(journey, 0.84, 0.97));
+      const mist = THREE.MathUtils.smoothstep(journey, 0.38, 0.55) * (1 - THREE.MathUtils.smoothstep(journey, 0.75, 0.95));
+      scene.fog.density += 0.022 * mist;
+      skyUniforms.uCloudOpacity.value = Math.max(skyUniforms.uCloudOpacity.value, rain * 0.85);
+      skyUniforms.uCloudColor.value.lerp(cB.set('#2a2c44'), rain);
+      skyUniforms.uMoonIntensity.value *= 1 - rain * 0.85;
+      starUniforms.uAlpha.value *= 1 - rain * 0.9;
+      matWhite.color.set('#ffffff').lerp(moonWhite, m);
+      matMaroon.color.set('#ffffff').lerp(moonMaroon, m);
+      rainMat.opacity = rain * 0.42;
+      rainLines.position.set(player.x, 0, player.z);
+      const now = performance.now() / 1000;
+      rainSeed.forEach(([x, y, z], i) => {
+        const h = ((y - now * 7) % 9 + 9) % 9;
+        rainPos.set([x, h, z, x + 0.02, h + 0.28, z], i * 6);
+      });
+      rainGeo.attributes.position.needsUpdate = true;
 
       // Living creatures fade smoothly by time of day
       bfGroup.visible = journey < 0.36;
@@ -2306,6 +2334,7 @@
        ========================================================================= */
     let finaleState = 'meadow'; // 'meadow' | 'crack' | 'shatter'
     let finaleTime = 0;
+    let shownJourney = 0;
     const poemEls = [
       document.getElementById('line-1'),
       document.getElementById('line-2'),
@@ -2317,55 +2346,50 @@
 
     function triggerFinale() {
       if (finaleState !== 'meadow') return;
-      finaleState = 'crack';
+      finaleState = 'shatter';
       finaleTime = 0;
       cancelLongPress();
       walkHint.classList.remove('visible');
-
-      crackCanvas.width = Math.floor(window.innerWidth * dpr);
-      crackCanvas.height = Math.floor(window.innerHeight * dpr);
-      crackCanvas.style.opacity = '1';
-
-      audio.mode = 'crack';
-      audio.playGlassHarpShimmer();
-    }
-
-    function triggerCrystalShatter() {
-      finaleState = 'shatter';
-      finaleTime = 0;
-
-      // Capture exact live moonlit WebGL frame cleanly into captureRT
-      renderer.setRenderTarget(captureRT);
-      renderer.render(scene, camera);
-      renderer.setRenderTarget(null);
-
-      // Build 270+ 3D extruded beveled crystal shards aligned 1:1 with camera view
-      buildCrystalShards(captureRT.texture);
-
-      // Position finaleWorld right at camera orientation so the break is 100% seamless
       finaleWorld.position.copy(camera.position);
-      finaleWorld.quaternion.copy(camera.quaternion);
+      finaleWorld.rotation.set(0, player.yaw, 0);
+      emberMat.opacity = 0;
+      dummy.scale.setScalar(0);
+      dummy.updateMatrix();
+      for (let i = 0; i < PETAL_COUNT; i++) petalInst.setMatrixAt(i, dummy.matrix);
+      petalInst.instanceMatrix.needsUpdate = true;
       finaleWorld.visible = true;
-      meadowWorld.visible = false;
-
-      // Flash & hide 2D crack canvas
-      crackCanvas.style.opacity = '0';
-      flashOverlay.style.opacity = '0.88';
-      setTimeout(() => { flashOverlay.style.opacity = '0'; }, 180);
-
-      audio.mode = 'shatter';
+      finaleWorld.updateMatrixWorld();
+      const wrap = (v) => ((v + 45) % 90 + 90) % 90 - 45;
+      const maroonSet = new Set(maroonItems), blushSet = new Set(blushedItems);
+      const near = allLilies
+        .map((it) => ({ it, dx: wrap(it.x - player.x), dz: wrap(it.z - player.z) }))
+        .sort((p, q) => Math.hypot(p.dx, p.dz) - Math.hypot(q.dx, q.dz))
+        .slice(0, PETAL_COUNT);
+      near.forEach(({ it, dx, dz }, i) => {
+        const az = (Math.random() - 0.5) * 2.6, el = 0.12 + Math.random() * 0.95;
+        Object.assign(petalData[i], {
+          from: finaleWorld.worldToLocal(new THREE.Vector3(player.x + dx, 1.1 * it.sy, player.z + dz)),
+          to: new THREE.Vector3(Math.sin(az) * Math.cos(el) * 30, Math.sin(el) * 30, -Math.cos(az) * Math.cos(el) * 30),
+          delay: 1 + Math.hypot(dx, dz) * 0.2
+        });
+        petalInst.setColorAt(i, maroonSet.has(it) ? cMaroon : blushSet.has(it) ? cRose : cIvory);
+      });
+      petalInst.instanceColor.needsUpdate = true;
+      petalInst.frustumCulled = false;
+      petalMat.fog = false;
+      matWhite.emissive.set('#8fa8e8');
+      matBlushed.emissive.set('#a8607c');
+      matMaroon.emissive.set('#8a1840');
+      audio.mode = 'coda';
       audio.playGlassHarpShimmer();
-
-      // Stage 3: Reveal poetic message line by line
-      setTimeout(() => { audio.mode = 'coda'; }, 2400);
       poemEls.forEach((el, idx) => {
         setTimeout(() => {
           if (finaleState === 'shatter') el.classList.add('revealed');
-        }, 2500 + idx * 1450);
+        }, 10000 + idx * 1450);
       });
       setTimeout(() => {
         if (finaleState === 'shatter') replayLink.classList.add('revealed');
-      }, 2500 + poemEls.length * 1450 + 1100);
+      }, 10000 + poemEls.length * 1450 + 1100);
     }
 
     function resetExperience() {
@@ -2387,6 +2411,8 @@
 
       audio.mode = 'meadow';
       audio.journey = 0;
+      shownJourney = 0;
+      matWhite.emissiveIntensity = matBlushed.emissiveIntensity = matMaroon.emissiveIntensity = 0;
       updateAtmosphere(0);
     }
 
@@ -2468,7 +2494,9 @@
           walkHint.classList.remove('visible');
         }
 
-        const journey = THREE.MathUtils.clamp(player.walkedDistance / 92.0, 0, 1);
+        const goal = THREE.MathUtils.clamp(player.walkedDistance / 130, 0, 1);
+        shownJourney += (goal - shownJourney) * Math.min(1, dt * 0.9);
+        const journey = shownJourney;
         audio.journey = journey;
         updateAtmosphere(journey);
 
@@ -2520,7 +2548,7 @@
           ffGeo.attributes.position.needsUpdate = true;
         }
 
-        if (journey >= 1.0) triggerFinale();
+        if (journey > 0.992) triggerFinale();
       }
       else if (finaleState === 'crack') {
         finaleTime += dt;
@@ -2532,10 +2560,12 @@
       }
       else if (finaleState === 'shatter') {
         finaleTime += dt;
-        skyUniforms.uNebulaMix.value = THREE.MathUtils.clamp(finaleTime / 2.4, 0, 1);
+        skyUniforms.uNebulaMix.value = THREE.MathUtils.clamp(finaleTime / 7, 0, 1) * 0.85;
         starUniforms.uAlpha.value = 1.0;
 
-        // Subtle soothing gaze parallax with pointer/touch
+        if (finaleTime < 6) player.targetPitch += (0.5 - player.targetPitch) * Math.min(1, dt * 0.5);
+        fireflies.position.y += dt * 0.2;
+        emberMat.opacity = 0.9 * THREE.MathUtils.smoothstep(finaleTime, 1, 5);
         camera.rotation.order = 'YXZ';
         camera.rotation.set(player.pitch, player.yaw, 0);
 
@@ -2559,16 +2589,22 @@
           );
         }
 
-        // Animate 1,200 swirling 3D maroon & ivory calla petals
+        const glow = THREE.MathUtils.smoothstep(finaleTime, 0, 4);
+        matWhite.emissiveIntensity = matBlushed.emissiveIntensity = matMaroon.emissiveIntensity = 0.4 * glow;
+        petalMat.emissiveIntensity = 0.32 + 1.3 * THREE.MathUtils.smoothstep(finaleTime, 6, 15);
         for (let i = 0; i < PETAL_COUNT; i++) {
           const p = petalData[i];
-          p.y += p.vy * dt;
-          if (p.y > 10) p.y = -8;
-          const sx = p.x + Math.sin(elapsed * p.swirl + p.phase) * 0.85;
-          const sz = p.z + Math.cos(elapsed * p.swirl * 0.8 + p.phase) * 0.85;
-          dummy.position.set(sx, p.y, sz);
-          dummy.rotation.set(p.rx + elapsed * 0.7, p.ry + elapsed * 0.9, p.rz + elapsed * 0.5);
-          dummy.scale.setScalar(p.scale);
+          const u = Math.max(0, finaleTime - p.delay);
+          const k = THREE.MathUtils.smoothstep(u, 2.5, 12);
+          const drift = Math.min(1, u * 0.4) * (1 - k);
+          dummy.position.copy(p.from);
+          dummy.position.x += Math.sin(elapsed * p.swirl + p.phase) * 0.45 * drift;
+          dummy.position.y += Math.min(u * 0.35 + u * u * 0.06, 5);
+          dummy.position.z += Math.cos(elapsed * p.swirl + p.phase) * 0.45 * drift;
+          dummy.position.lerp(p.to, k);
+          dummy.rotation.set(p.rx + u * 0.7, p.ry + u * 0.9, p.rz + u * 0.5);
+          const twinkle = 1 + 0.25 * k * Math.sin(elapsed * 2 + p.phase);
+          dummy.scale.setScalar(p.scale * Math.min(1, u) * (1 - 0.45 * k) * twinkle);
           dummy.updateMatrix();
           petalInst.setMatrixAt(i, dummy.matrix);
         }
